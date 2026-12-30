@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Il mio armadio Vinted</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+<style>
+:root{--bg:#edf2f1;--card:#fff;--ink:#17302f;--mut:#5d7372;--line:#d3dfde;--acc:#007782;--sold:#7a4b8f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:1320px;margin:auto;padding:24px}
+h1{margin:0;font-size:2rem}h2{font-size:1.1rem;margin:0 0 10px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:22px}.bar h1{margin-right:auto}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 11px;background:#fff}
+button{cursor:pointer}.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}.del{color:#a52a2a}
+:focus-visible{outline:3px solid #f2a93b;outline-offset:1px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:30px 18px}
+.folder{position:relative;background:#cfe3e1;border-radius:0 12px 12px 12px;padding:8px;margin-top:14px;cursor:pointer}
+.folder::before{content:"";position:absolute;left:0;top:-14px;width:45%;height:15px;background:inherit;border-radius:10px 14px 0 0}
+.folder.sold{background:#e3d6e9}
+.cover{aspect-ratio:4/3;background:#fff;border-radius:8px;display:grid;place-items:center;overflow:hidden;color:var(--mut)}
+.cover img{width:100%;height:100%;object-fit:cover}
+.folder input{width:100%;margin:8px 0 4px;font-weight:700;background:transparent;border-color:transparent}
+.row{display:flex;justify-content:space-between;align-items:center;padding:2px 6px;gap:6px}
+.badge{background:var(--acc);color:#fff;border-radius:99px;padding:2px 10px;font-size:.8rem}.sold .badge{background:var(--sold)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:20px;align-items:start}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.big{width:100%;height:380px;object-fit:contain;background:var(--bg);border-radius:8px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.thumbs img{width:64px;height:64px;object-fit:cover;border-radius:6px;cursor:pointer;border:3px solid transparent}.thumbs img.on{border-color:var(--acc)}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}label{display:grid;gap:3px;font-size:.85rem;color:var(--mut)}label>*{color:var(--ink);min-width:0;width:100%}.full{grid-column:1/-1}
+#upd{border:2px solid var(--acc);background:#f1fafa}
+@media screen and (min-width:901px) and (min-height:720px){#upd{position:sticky;top:8px;z-index:2}}
+.chart{height:260px;position:relative}.pimg,.ptext{display:none}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+.up{color:#14803c}.down{color:#b42318}
+@media(max-width:900px){.cols{grid-template-columns:1fr}main{padding:12px}}
+@media print{
+@page{size:A4 landscape;margin:10mm}
+body{background:#fff;font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+main{padding:0;max-width:none}
+.cols{grid-template-columns:1fr 1fr;gap:12px}
+.panel{border:0;padding:0;margin-bottom:12px}#upd,.noprint,button,canvas,textarea{display:none!important}
+.big{height:240px}.chart{height:auto;break-inside:avoid}.pimg{display:block;width:100%}
+.ptext{display:block;white-space:pre-wrap;color:var(--ink)}input,select{border:0;padding:0}
+tr,.thumbs img{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const KEY='vintedArchivio', app=document.getElementById('app');
+let db=[], open=null, photo=0, query='', filter='tutti', charts=[], locked=false;
+try{db=JSON.parse(localStorage.getItem(KEY))||[];db=clean(db)}catch(e){locked=true;alert('Impossibile leggere l’archivio salvato: non verrà sovrascritto.')}
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const euro=n=>n===''||n==null?'—':Number(n).toLocaleString('it-IT',{style:'currency',currency:'EUR'});
+const day=d=>d.split('-').reverse().join('/');
+const sorted=f=>[...f.readings].sort((a,b)=>a.date.localeCompare(b.date));
+const last=f=>sorted(f).pop();
+
+function clean(list){
+  if(!Array.isArray(list))throw Error('formato');
+  return list.map(f=>({
+    id:uid(),name:String(f.name||'Cartella'),sold:!!f.sold,
+    title:String(f.title||''),desc:String(f.desc||''),
+    start:f.start??'',final:f.final??'',published:String(f.published||''),soldDate:String(f.soldDate||''),
+    photos:(f.photos||[]).filter(p=>/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(p)),
+    readings:(f.readings||[]).map(r=>({id:uid(),date:String(r.date||today()),views:+r.views||0,likes:+r.likes||0,price:+r.price||0}))
+  }));
+}
+function save(){
+  if(locked)return false;
+  try{localStorage.setItem(KEY,JSON.stringify(db));return true}
+  catch(e){alert('Memoria del browser piena: modifica non salvata. Esporta un backup ed elimina qualche foto.');return false}
+}
+
+function home(){
+  open=null;charts.forEach(c=>c.destroy());charts=[];
+  app.innerHTML=`<div class="bar"><h1>Il mio armadio</h1>
+  <button id="exp">Esporta Backup (.json)</button><button id="imp">Importa Backup (.json)</button>
+  <input type="file" id="file" accept=".json" hidden><button class="pri" id="new">+ Nuova Cartella</button></div>
+  <div class="bar"><input id="q" placeholder="Cerca per nome o titolo" value="${esc(query)}">
+  <select id="st"><option value="tutti">Tutti gli stati</option><option value="vendita">In vendita</option><option value="venduto">Venduti</option></select></div>
+  <div class="grid" id="grid"></div>`;
+  $('#st').value=filter;
+  $('#q').oninput=e=>{query=e.target.value;grid()};
+  $('#st').onchange=e=>{filter=e.target.value;grid()};
+  $('#new').onclick=()=>{db.unshift(clean([{name:'Nuovo articolo'}])[0]);if(save()){query='';filter='tutti';home()}else db.shift()};
+  $('#exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download=`vinted-backup-${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+  $('#imp').onclick=()=>$('#file').click();
+  $('#file').onchange=async e=>{
+    try{
+      const data=clean(JSON.parse(await e.target.files[0].text()));
+      if(!confirm(`Sostituire l’archivio attuale con ${data.length} cartelle del backup?`))return;
+      const old=db,was=locked;db=data;locked=false;
+      if(!save()){db=old;locked=was}
+      home();
+    }catch(err){alert('File di backup non valido.')}
+  };
+  grid();
+}
+function grid(){
+  const list=db.filter(f=>(f.name+' '+f.title).toLowerCase().includes(query.toLowerCase())&&(filter==='tutti'||f.sold===(filter==='venduto')));
+  $('#grid').innerHTML=list.map(f=>{const r=last(f);return `<div class="folder ${f.sold?'sold':''}" data-id="${f.id}">
+  <div class="cover">${f.photos[0]?`<img src="${f.photos[0]}" alt="">`:'Nessuna foto'}</div>
+  <input value="${esc(f.name)}" aria-label="Nome cartella">
+  <div class="row"><span class="badge">${f.sold?'Venduto':'In vendita'}</span><b>${euro(f.sold&&f.final!==''?f.final:r?r.price:f.start)}</b></div>
+  <div class="row"><span>👁 ${r?r.views:0} &nbsp; ♥ ${r?r.likes:0}</span><button class="open">Apri</button></div></div>`}).join('')||'<p>Nessuna cartella. Creane una con “+ Nuova Cartella” o cambia la ricerca.</p>';
+  document.querySelectorAll('.folder').forEach(el=>{
+    const f=db.find(x=>x.id===el.dataset.id);
+    el.onclick=e=>{if(e.target.tagName!=='INPUT'){open=f;photo=0;detail()}};
+    el.querySelector('input').onchange=e=>{f.name=e.target.value;save()};
+  });
+}
+
+const field=(k,l,type,cls='')=>`<label class="${cls}">${l}<input data-k="${k}" type="${type}" ${type==='number'?'min="0" step="0.01"':''} value="${esc(open[k])}"></label>`;
+function detail(){
+  const f=open,r=last(f);
+  app.innerHTML=`<div class="bar"><button id="back">← Cartelle</button><h1>${esc(f.name)}</h1>
+  <button class="del" id="kill">Elimina cartella</button><button class="pri" id="pdf">Esporta Scheda in PDF</button></div>
+  <div class="cols"><section><div class="panel"><div id="gal"></div>
+  <div class="noprint"><button id="add">Carica foto</button> <button class="del" id="rm">Elimina foto selezionata</button><input type="file" id="pics" accept="image/*" multiple hidden></div></div>
+  <div class="panel fields">${field('name','Nome cartella','text','full')}
+  <label class="full">Stato<select id="sold"><option value="">In vendita</option><option value="1">Venduto</option></select></label>
+  ${field('title','Titolo annuncio','text','full')}
+  <label class="full">Descrizione completa<textarea data-k="desc" rows="6">${esc(f.desc)}</textarea><div class="ptext" id="pdesc">${esc(f.desc)}</div></label>
+  ${field('start','Prezzo iniziale (€)','number')}${field('final','Prezzo finale di vendita (€)','number')}
+  ${field('published','Pubblicato il','datetime-local')}${field('soldDate','Data di vendita','date')}</div></section>
+  <section><div class="panel" id="upd"><h2>Aggiorna Dati</h2><form class="fields" id="form">
+  <label>Data<input name="date" type="date" value="${today()}" required></label>
+  <label>Visualizzazioni Totali<input name="views" type="number" min="0" step="1" required></label>
+  <label>Preferiti Totali<input name="likes" type="number" min="0" step="1" required></label>
+  <label>Prezzo Attuale (€)<input name="price" type="number" min="0" step="0.01" value="${r?r.price:esc(f.start)}" required></label>
+  <button class="pri full">Aggiungi Rilevazione</button></form></div>
+  ${['Panoramica completa','Andamento visualizzazioni','Andamento preferiti'].map((t,i)=>`<div class="panel chart-box"><h2>${t}</h2><div class="chart"><canvas id="c${i}"></canvas><img class="pimg" alt="${t}"></div></div>`).join('')}
+  <div class="panel"><h2>Storico rilevazioni</h2><div id="hist"></div></div></section></div>`;
+  $('#sold').value=f.sold?'1':'';
+  $('#sold').onchange=e=>{f.sold=!!e.target.value;if(f.sold&&!f.soldDate){f.soldDate=today();$('[data-k=soldDate]').value=f.soldDate}save()};
+  document.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{
+    const k=el.dataset.k;f[k]=el.value;
+    if(k==='name')$('h1').textContent=el.value;
+    if(k==='desc')$('#pdesc').textContent=el.value;
+    if(k==='soldDate'&&el.value){f.sold=true;$('#sold').value='1'}
+    save();
+  });
+  $('#back').onclick=home;
+  let armed=0;
+  $('#kill').onclick=e=>{
+    const b=e.currentTarget;
+    if(!armed){b.textContent='Clicca di nuovo per eliminare';armed=setTimeout(()=>{armed=0;b.textContent='Elimina cartella'},4000);return}
+    clearTimeout(armed);const old=db;db=db.filter(x=>x!==f);
+    if(save())home();else db=old;
+  };
+  $('#pdf').onclick=()=>{try{makePDF(f)}catch(err){alert('PDF non creato: controlla la connessione a internet e riprova.')}};
+  $('#add').onclick=()=>$('#pics').click();
+  $('#pics').onchange=async e=>{
+    for(const file of [...e.target.files]){
+      try{f.photos.push(await compress(file))}catch(err){alert('Formato non leggibile: '+file.name);continue}
+      if(!save()){f.photos.pop();break}
+    }
+    e.target.value='';gallery();
+  };
+  $('#rm').onclick=()=>{if(f.photos.length&&confirm('Eliminare la foto selezionata?')){f.photos.splice(photo,1);photo=0;save();gallery()}};
+  $('#form').onsubmit=e=>{
+    e.preventDefault();const d=Object.fromEntries(new FormData(e.target));
+    f.readings.push({id:uid(),date:d.date,views:+d.views,likes:+d.likes,price:+d.price});
+    if(!save()){f.readings.pop();return}
+    e.target.views.value=e.target.likes.value='';data();
+  };
+  gallery();data();
+}
+function makePDF(f){
+  const doc=new jspdf.jsPDF({orientation:'landscape',compress:true});
+  const clean=t=>String(t).replace(/[^\n\x20-\x7e\xa0-\xff€’‘“”–—…]/g,'');
+  const column=x=>{
+    let page=1,y=12;doc.setPage(1);
+    const room=h=>{if(y+h>200){page++;if(page>doc.getNumberOfPages())doc.addPage();doc.setPage(page);y=12}};
+    return {
+      text(t,size=10,bold=false){
+        doc.setFont('helvetica',bold?'bold':'normal').setFontSize(size);
+        for(const l of doc.splitTextToSize(clean(t),132)){room(size*.45);doc.setFont('helvetica',bold?'bold':'normal').setFontSize(size);doc.text(l,x,y);y+=size*.45}
+        y+=2;
+      },
+      image(src,w,h,perRow=1,i=0){
+        const p=doc.getImageProperties(src),k=Math.min(w/p.width,h/p.height);
+        if(i%perRow===0)room(h);
+        doc.addImage(src,p.fileType,x+(i%perRow)*(w+2),y,p.width*k,p.height*k,undefined,'FAST');
+        if(i%perRow===perRow-1)y+=h+2;
+      },
+      gap(h){y+=h}
+    };
+  };
+  const L=column(10);
+  L.text(f.title||f.name,16,true);
+  L.text(f.sold?'Venduto':'In vendita');
+  if(f.photos.length){
+    L.image(f.photos[0],132,85);
+    f.photos.slice(1).forEach((p,i)=>L.image(p,31,31,4,i));
+    if((f.photos.length-1)%4)L.gap(33);
+  }
+  L.gap(4);
+  L.text('Prezzo iniziale: '+euro(f.start));
+  L.text('Prezzo finale di vendita: '+euro(f.final));
+  L.text('Pubblicato il: '+(f.published?new Date(f.published).toLocaleString('it-IT'):'—'));
+  L.text('Data di vendita: '+(f.soldDate?day(f.soldDate):'—'));
+  L.text('Descrizione',12,true);L.text(f.desc||'—');
+  const R=column(155);
+  charts.forEach((c,i)=>{
+    R.text(['Panoramica completa','Andamento visualizzazioni','Andamento preferiti'][i],11,true);
+    R.image(c.toBase64Image(),132,58);
+  });
+  R.text('Storico rilevazioni',12,true);
+  const rows=sorted(f);
+  rows.forEach((r,i)=>{
+    const d=k=>i?` (${r[k]-rows[i-1][k]>0?'+':''}${r[k]-rows[i-1][k]})`:'';
+    R.text(`${day(r.date)}   Visual. ${r.views}${d('views')}   Preferiti ${r.likes}${d('likes')}   ${euro(r.price)}`,9);
+  });
+  doc.save(`scheda-${f.name.replace(/[^\p{L}\p{N}]+/gu,'-')}.pdf`);
+}
+function gallery(){
+  const p=open.photos;
+  $('#gal').innerHTML=p.length?`<img class="big" src="${p[photo]}" alt="Foto articolo"><div class="thumbs">${p.map((s,i)=>`<img src="${s}" class="${i===photo?'on':''}" data-i="${i}" alt="Foto ${i+1}">`).join('')}</div>`:'<p>Carica le foto dell’articolo: la prima diventa la copertina.</p>';
+  document.querySelectorAll('[data-i]').forEach(el=>el.onclick=()=>{photo=+el.dataset.i;gallery()});
+}
+async function compress(file){
+  const img=await createImageBitmap(file), k=Math.min(1,1000/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.7);
+}
+function data(){
+  const rows=sorted(open);
+  const diff=(i,k)=>{if(!i)return '';const d=rows[i][k]-rows[i-1][k];return ` <b class="${d>0?'up':d<0?'down':''}">${d>0?'+':''}${d}</b>`};
+  $('#hist').innerHTML=rows.length?`<table><tr><th>Data</th><th>Visualizzazioni</th><th>Preferiti</th><th>Prezzo</th><th class="noprint"></th></tr>${rows.map((r,i)=>`<tr><td>${esc(day(r.date))}</td><td>${r.views}${diff(i,'views')}</td><td>${r.likes}${diff(i,'likes')}</td><td>${euro(r.price)}</td><td class="noprint"><button class="del" data-r="${r.id}" aria-label="Elimina rilevazione">✕</button></td></tr>`).join('')}</table>`:'<p>Aggiungi la prima rilevazione dal riquadro in alto.</p>';
+  document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{if(confirm('Eliminare questa riga?')){open.readings=open.readings.filter(r=>r.id!==b.dataset.r);save();data()}});
+  charts.forEach(c=>c.destroy());charts=[];
+  if(!window.Chart){$('#c0').parentNode.textContent='Grafici non disponibili: serve la connessione a internet.';return}
+  const line=(label,k,color,axis='y')=>({label,data:rows.map(r=>r[k]),borderColor:color,backgroundColor:color,yAxisID:axis,tension:.2});
+  const V=line('Visualizzazioni','views','#007782'),L=line('Preferiti','likes','#d6456a'),P=line('Prezzo (€)','price','#d98b0c','y1');
+  [[V,L,P],[V],[L]].forEach((sets,i)=>{
+    const scales={y:{beginAtZero:true,ticks:{precision:0},title:{display:true,text:'Numero'}}};
+    if(!i)scales.y1={position:'right',beginAtZero:true,grid:{drawOnChartArea:false},title:{display:true,text:'Euro'}};
+    charts.push(new Chart($('#c'+i),{type:'line',data:{labels:rows.map(r=>day(r.date)),datasets:sets.map(s=>({...s}))},
+      options:{maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'top'}},scales}}));
+  });
+}
+addEventListener('beforeprint',()=>charts.forEach(c=>c.canvas.nextElementSibling.src=c.toBase64Image()));
+home();
+</script>
+</body>
+</html>
